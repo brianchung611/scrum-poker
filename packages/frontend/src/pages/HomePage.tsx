@@ -22,6 +22,7 @@ export default function HomePage() {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
+  const [wakingUp, setWakingUp] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [deck, setDeck] = useState<DeckChoice>(DEFAULT_DECK_CHOICE);
   const [code, setCode] = useState('');
@@ -31,18 +32,23 @@ export default function HomePage() {
 
   const handleCreate = async (displayName: string, observer: boolean) => {
     setCreating(true);
+    setWakingUp(false);
     setCreateError(null);
     try {
-      const { roomCode } = await createRoom({
-        deckId: deck.deckId,
-        customCards: deck.deckId === 'custom' ? (customCardsOf(deck) ?? undefined) : undefined,
-      });
+      const { roomCode } = await createRoom(
+        {
+          deckId: deck.deckId,
+          customCards: deck.deckId === 'custom' ? (customCardsOf(deck) ?? undefined) : undefined,
+        },
+        { onSlow: () => setWakingUp(true) },
+      );
       storeDisplayName(displayName);
       storeObserver(observer);
       navigate(`/room/${roomCode}`);
     } catch {
       setCreateError(t('createFailed'));
       setCreating(false);
+      setWakingUp(false);
     }
   };
 
@@ -64,6 +70,7 @@ export default function HomePage() {
           hint={t('createRoomHint')}
           submitLabel={t('start')}
           busy={creating || !isDeckChoiceValid(deck)}
+          status={wakingUp ? t('wakingUp') : null}
           error={createError}
           initialName={initialName}
           allowObserver

@@ -42,4 +42,5 @@ Tests run against `shared`'s source, so no build is needed first. CI (`.github/w
 
 ## Deployment
 
-The backend deploys to Railway (see `railway.json`). The frontend builds to static assets deployable to Vercel, Cloudflare Pages, or Railway static hosting — set `VITE_SOCKET_URL` to the backend's public URL. The host must serve `index.html` for unknown paths (SPA fallback) so `/room/:code` links work.
+The backend deploys as a free, single-instance Node.js web service on Render (`render.yaml`) and the frontend deploys as a static site to Firebase Hosting (`firebase.json`, `.github/workflows/deploy-frontend.yml`). See [docs/deployment.md](./docs/deployment.md) for the architecture, free-tier sleep behavior, environment variables, one-time setup, smoke/idle/cold-start tests, rollback, and paid alternatives (`railway.json`).
+

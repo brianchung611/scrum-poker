@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
+import { WAKING_UP_DELAY_MS } from '../api';
 import { CardDeck } from '../components/CardDeck';
 import { DeckSettings } from '../components/DeckSettings';
 import { NameForm } from '../components/NameForm';
@@ -29,6 +30,7 @@ export default function RoomPage() {
   const [displayName, setDisplayName] = useState(getStoredDisplayName);
   const [observer, setObserver] = useState(getStoredObserver);
   const [copied, setCopied] = useState(false);
+  const [wakingUp, setWakingUp] = useState(false);
   const { room, connected, error, notice, timerEndsAt } = useRoomStore();
 
   // Joins on mount and whenever the code or name changes; cleanup leaves the room.
@@ -36,6 +38,16 @@ export default function RoomPage() {
     if (!displayName) return;
     return joinRoom(roomCode, displayName, observer);
   }, [roomCode, displayName, observer]);
+
+  // Show a cold-start hint if the backend hasn't answered after a few seconds.
+  useEffect(() => {
+    if (!displayName || room || error) {
+      setWakingUp(false);
+      return;
+    }
+    const timer = setTimeout(() => setWakingUp(true), WAKING_UP_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [displayName, room, error]);
 
   if (!displayName) {
     // Opened via a shared link (or a fresh tab): ask for a name first.
@@ -72,7 +84,9 @@ export default function RoomPage() {
   if (!room) {
     return (
       <div className="centered">
-        <p className="muted">{t('game:connecting')}</p>
+        <p role="status" className={wakingUp ? 'banner' : 'muted'}>
+          {wakingUp ? t('common:wakingUp') : t('game:connecting')}
+        </p>
       </div>
     );
   }

@@ -502,3 +502,57 @@ describe('room expiry', () => {
     }
   });
 });
+
+describe('CORS and proxy config', () => {
+  it('allows each comma-separated origin and rejects others on both HTTP and Socket.io', async () => {
+    const multi = await startTestServer({
+      corsOrigin: 'https://poker.example.com, https://preview.vercel.app/',
+    });
+    try {
+      const allowed1 = await fetch(`${multi.url}/health`, {
+        headers: { Origin: 'https://poker.example.com' },
+      });
+      expect(allowed1.headers.get('access-control-allow-origin')).toBe('https://poker.example.com');
+
+      const allowed2 = await fetch(`${multi.url}/health`, {
+        headers: { Origin: 'https://preview.vercel.app' },
+      });
+      expect(allowed2.headers.get('access-control-allow-origin')).toBe('https://preview.vercel.app');
+
+      const blocked = await fetch(`${multi.url}/health`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      expect(blocked.headers.get('access-control-allow-origin')).toBeNull();
+
+      const socketAllowed = await fetch(`${multi.url}/socket.io/?EIO=4&transport=polling`, {
+        headers: { Origin: 'https://preview.vercel.app' },
+      });
+      expect(socketAllowed.headers.get('access-control-allow-origin')).toBe('https://preview.vercel.app');
+
+      const socketBlocked = await fetch(`${multi.url}/socket.io/?EIO=4&transport=polling`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      expect(socketBlocked.headers.get('access-control-allow-origin')).toBeNull();
+    } finally {
+      await multi.close();
+    }
+  });
+
+  it('sets Express trust proxy only when enabled', async () => {
+    const { createServer } = await import('./server.js');
+    const off = createServer({ corsOrigin: 'http://localhost:5173', roomTtlMs: 60_000, cleanupIntervalMs: 60_000 });
+    const on = createServer({
+      corsOrigin: 'http://localhost:5173',
+      trustProxy: 1,
+      roomTtlMs: 60_000,
+      cleanupIntervalMs: 60_000,
+    });
+    try {
+      expect(off.app.get('trust proxy')).toBe(false);
+      expect(on.app.get('trust proxy')).toBe(1);
+    } finally {
+      await off.close();
+      await on.close();
+    }
+  });
+});

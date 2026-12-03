@@ -20,8 +20,9 @@
   "createRoomHint": "開始新的估點，並將連結分享給團隊。",
   "joinRoomHint": "請輸入你收到的房間代碼。",
   "createFailed": "無法建立房間，請再試一次。",
+  "wakingUp": "正在喚醒伺服器，這可能需要最多一分鐘…",
   "errors": {
-    "room_not_found": "找不到房間，請檢查代碼後再試一次。",
+    "room_not_found": "找不到房間。請檢查代碼，或房間可能已因伺服器重新啟動而失效。請建立新房間以繼續。",
     "invalid_display_name": "請輸入顯示名稱（最多 30 個字元）。",
     "generic": "發生錯誤。",
     "not_authorised": "只有主持人可以執行此操作。",

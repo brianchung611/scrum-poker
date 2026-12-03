@@ -1,0 +1,25 @@
+# Render Blueprint for the Scrum Poker backend (free tier, single instance).
+# See docs/deployment.md for one-time setup, free-tier sleep behavior, and paid alternatives.
+services:
+  - type: web
+    name: scrum-poker-backend
+    runtime: node
+    plan: free
+    branch: main
+    # Deploy pushes to main only after GitHub Actions CI checks pass.
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci && npm run build -w @scrum-poker/shared && npm run build -w @scrum-poker/backend
+    startCommand: npm run start -w @scrum-poker/backend
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ROOM_TTL_MINUTES
+        value: "120"
+      - key: ROOM_CLEANUP_INTERVAL_SECONDS
+        value: "60"
+      # Set this in the Render Dashboard to your Firebase Hosting origin(s), comma-separated.
+      - key: CORS_ORIGIN
+        sync: false

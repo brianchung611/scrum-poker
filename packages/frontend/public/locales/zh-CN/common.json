@@ -20,8 +20,9 @@
   "createRoomHint": "开始新的估点，并将链接分享给团队。",
   "joinRoomHint": "请输入你收到的房间代码。",
   "createFailed": "无法创建房间，请重试。",
+  "wakingUp": "正在唤醒服务器，这可能需要最多一分钟…",
   "errors": {
-    "room_not_found": "找不到房间，请检查代码后重试。",
+    "room_not_found": "找不到房间。请检查代码，或房间可能已因服务器重启而失效。请创建新房间以继续。",
     "invalid_display_name": "请输入显示名称（最多 30 个字符）。",
     "generic": "发生错误。",
     "not_authorised": "只有主持人可以执行此操作。",
