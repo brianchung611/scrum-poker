@@ -1,0 +1,76 @@
+name: Deploy Frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/frontend/**'
+      - 'packages/shared/**'
+      - 'firebase.json'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-frontend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and deploy to Firebase Hosting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check deployment configuration
+        id: config
+        env:
+          HAS_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+          HAS_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID != '' }}
+          HAS_SOCKET_URL: ${{ vars.VITE_SOCKET_URL != '' }}
+        run: |
+          missing=()
+          [ "$HAS_SERVICE_ACCOUNT" = "true" ] || missing+=("secret FIREBASE_SERVICE_ACCOUNT")
+          [ "$HAS_PROJECT_ID" = "true" ] || missing+=("variable FIREBASE_PROJECT_ID")
+          [ "$HAS_SOCKET_URL" = "true" ] || missing+=("variable VITE_SOCKET_URL")
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            msg="Skipping Firebase Hosting deploy because the following GitHub settings are not configured: ${missing[*]}. See docs/deployment.md."
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The root postinstall also builds @scrum-poker/shared.
+      - name: Install dependencies
+        if: steps.config.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Build frontend
+        if: steps.config.outputs.ready == 'true'
+        env:
+          VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL }}
+        run: npm run build -w @scrum-poker/frontend
+
+      - name: Deploy to Firebase Hosting
+        if: steps.config.outputs.ready == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live

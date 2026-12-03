@@ -9,11 +9,15 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import { Server } from 'socket.io';
 import { startRoomCleanup } from './cleanup.js';
+import { parseCorsOrigins } from './config.js';
 import { createRoom } from './rooms.js';
 import { registerSocketHandlers } from './socketHandlers.js';
 
 export interface ServerConfig {
-  corsOrigin: string;
+  /** Allowed CORS origin(s): a single origin, comma-separated list, or array. */
+  corsOrigin: string | string[];
+  /** Express `trust proxy` hop count (e.g. 1 behind Railway), or `false` to disable. */
+  trustProxy?: number | boolean;
   /** Rooms with no activity for this long are deleted. */
   roomTtlMs: number;
   cleanupIntervalMs: number;
@@ -29,8 +33,15 @@ export interface AppServer {
 
 /** Builds the HTTP + Socket.io server without listening, so tests can bind any port. */
 export function createServer(config: ServerConfig): AppServer {
+  const corsOrigins = Array.isArray(config.corsOrigin)
+    ? config.corsOrigin
+    : parseCorsOrigins(config.corsOrigin);
+
   const app = express();
-  app.use(cors({ origin: config.corsOrigin }));
+  if (config.trustProxy) {
+    app.set('trust proxy', config.trustProxy);
+  }
+  app.use(cors({ origin: corsOrigins }));
   app.use(express.json());
 
   app.get('/health', (_req, res) => {
@@ -50,7 +61,7 @@ export function createServer(config: ServerConfig): AppServer {
   });
 
   const httpServer = createHttpServer(app);
-  const io = new Server(httpServer, { cors: { origin: config.corsOrigin } });
+  const io = new Server(httpServer, { cors: { origin: corsOrigins } });
   registerSocketHandlers(io);
   const stopCleanup = startRoomCleanup(io, config.roomTtlMs, config.cleanupIntervalMs);
 

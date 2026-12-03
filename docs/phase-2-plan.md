@@ -9,7 +9,7 @@ Phase 1 (Milestones 1–5, see [implementation-plan.md](./implementation-plan.md
 | # | Task | Branch | Status | PR |
 |---|---|---|---|---|
 | P2-1 | Automated tests + CI | `phase2-1-tests-ci` | ✅ Done | [#8](https://github.com/brianchung611/scrum-poker/pull/8) |
-| P2-2 | Deployment prep (Render + Firebase Hosting) | `phase2-2-deployment` | ⬜ Next | — |
+| P2-2 | Deployment prep (Render + Firebase Hosting) | `phase2-2-deployment` | 🔄 In review | [#10](https://github.com/brianchung611/scrum-poker/pull/10) |
 | P2-3 | Persistent player identity | `phase2-3-player-identity` | ⬜ | — |
 | P2-4 | Abuse limits | `phase2-4-abuse-limits` | ⬜ | — |
 | P2-5 | Room persistence (**optional**) | `phase2-5-persistence` | ⬜ Decide after real use | — |

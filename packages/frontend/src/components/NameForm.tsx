@@ -7,6 +7,7 @@ interface Props {
   hint?: string;
   submitLabel: string;
   busy?: boolean;
+  status?: string | null;
   error?: string | null;
   /** Extra fields rendered after the display name (e.g. the room code). */
   children?: ReactNode;
@@ -22,6 +23,7 @@ export function NameForm({
   hint,
   submitLabel,
   busy,
+  status,
   error,
   children,
   onSubmit,
@@ -65,6 +67,11 @@ export function NameForm({
           />
           <label htmlFor={observerId}>{t('joinAsObserver')}</label>
         </div>
+      )}
+      {status && (
+        <p role="status" className="banner">
+          {status}
+        </p>
       )}
       {error && (
         <p role="alert" className="error">
