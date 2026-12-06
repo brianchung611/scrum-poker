@@ -14,7 +14,7 @@ Working plan for building Scrum Poker from [scrum-poker-prd.md](../scrum-poker-p
 
 \* Round reset is built in M3 (needed for a usable MVP loop). The language switcher already exists from M1. M4 covers what's left of the PRD's M4 row.
 
-**Phase 1 (Milestones 1–5, everything in the PRD's milestone table) is complete.** The next work is **[Phase 2: Hardening & Launch](./phase-2-plan.md)**: automated tests + CI, deployment prep, persistent player identity, abuse limits (in that order). Read that file to resume; it has its own status table.
+**Phase 1 (Milestones 1–5, everything in the PRD's milestone table) is complete.** The next work is **[Phase 2: Cloudflare Port & Launch](./phase-2-plan.md)**: tests + CI (done), then moving the backend from Node + Socket.io to a Cloudflare Worker with one Durable Object per room (free plan), then deployment and abuse limits. Read that file to resume; it has its own status table and the hosting decisions.
 
 ## Workflow rules
 
@@ -145,4 +145,4 @@ railway.json, .claude/launch.json, tsconfig.base.json (strict, Bundler resolutio
 
 ## Later (not yet scheduled)
 
-See [phase-2-plan.md](./phase-2-plan.md) for the planned follow-up work and the list of ideas beyond it. The limitations noted above (a refreshed player rejoins as a new player, a kicked player can rejoin, no automated tests, nothing deployed) are addressed by Phase 2.
+See [phase-2-plan.md](./phase-2-plan.md) for the planned follow-up work and the list of ideas beyond it. The limitations noted above (a refreshed player rejoins as a new player, a kicked player can rejoin, nothing deployed) are addressed by Phase 2; note that its Cloudflare port replaces the Node/Socket.io backend described in the M2–M5 notes, which stay as history.

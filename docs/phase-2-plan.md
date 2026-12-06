@@ -1,27 +1,38 @@
-# Phase 2 Plan: Hardening & Launch
+# Phase 2 Plan: Cloudflare Port & Launch
 
-Phase 1 (Milestones 1–5, see [implementation-plan.md](./implementation-plan.md)) built every feature in the PRD. Phase 2 makes it safe to change, deployable (for free), resilient to flaky connections, and hard to abuse. It is four tasks plus one optional task, **in this order**, one branch + one PR each. The workflow rules in `implementation-plan.md` still apply (sequential, wait for the user to merge, never push to `main`, screenshots for major UI changes, PR body with Summary / Notes / Test plan, add the PR link to the status table).
+Phase 1 (Milestones 1–5, see [implementation-plan.md](./implementation-plan.md)) built every feature in the PRD on a Node + Express + Socket.io backend. Phase 2 makes the app safe to change (P2-1, done), then **moves it to Cloudflare's free plan** and launches it. One branch + one PR per task, in order. The workflow rules in `implementation-plan.md` still apply (sequential, wait for the user to merge, never push to `main`, screenshots for major UI changes, PR body with Summary / Notes / Test plan, add the PR link to the status table).
 
-**Context that shapes Phase 2:** the app is for the user's own team only: about 1 room in use most of the time, 2–3 at once at most. They want to pay **$0**, so hosting is **Render's free web service (backend) + Firebase Hosting (frontend)**. Free Render services sleep when idle and may restart at any time, so rooms (held in memory) can disappear; see P2-2 and the optional P2-5.
+## Context and decisions (made with the user; don't re-litigate)
+
+- **Audience:** the user's own team only: usually 1 room in use, 2–3 at the same time at most. **Budget: $0.**
+- **Chosen architecture: all-Cloudflare on the free plan.** One Worker serves the built frontend (Workers static assets, same origin as the API), the small REST API, and a WebSocket endpoint; **one Durable Object per room** holds that room's state, speaks to its clients over hibernatable WebSockets, persists its state in its own storage, and expires itself with an alarm.
+- **Why not Render + Firebase (the previous plan, superseded):** a free Render service sleeps after 15 idle minutes (≈1 min wake-up) and "might restart at any time", and rooms held in memory vanish with it. That would have needed a "waking up" UX and an optional database (the old P2-5). Durable Objects remove the problem at the root: no sleeping server, state persisted per room. The cost is a rewrite of the realtime layer, which the user accepted. (Firebase/Cloud Run and Firestore-as-backend were also rejected earlier: WebSocket connections capped at 60 min and an always-on instance needed; or a rewrite that loses the tested server logic.)
+- **Socket.io is dropped.** There is no official Socket.io support on Workers (only a community package that supports WebSocket transport only, no acknowledgements, and loses rooms across hibernation). We use plain WebSockets with a tiny JSON envelope and our own reconnect logic. The event names and payload types in `packages/shared` stay the same.
+- **The Node backend is replaced, not maintained in parallel.** It stays until the cutover PR (P2-4) so the app keeps working and the existing 135 tests keep guarding behavior while the new backend is built; then it is deleted.
+- **Cloudflare Containers** (would run the Node server unchanged) are not on the free plan ($5/month Workers Paid), so they are not used.
+
+**Free-plan facts this design depends on** (from Cloudflare's docs as read in this session; the pages weren't dated 2026, so **re-check them in the P2-3 spike and in `docs/deployment.md`**):
+- Workers Free: **100 Workers per account**; **100,000 requests/day per account** (resets midnight UTC; beyond it requests fail with Error 1027); 10 ms CPU per invocation; 50 subrequests.
+- Durable Objects on Free: SQLite-backed classes only (available since 2025-04-07); **100,000 requests/day** (HTTP, RPC, **WebSocket messages**, alarms), 13,000 GB-s/day duration, 5 GB storage; idle objects eligible for hibernation are not billed for duration; exceeding a limit makes further operations of that type fail.
+- Pages (if ever used): 100 projects/account, 500 builds/month, 1 concurrent build. Workers Builds (git-connected deploys): 3,000 build minutes/month, 1 concurrent build.
+- **The daily quotas are per account, not per project.** The user's other Cloudflare project shares them. Both projects fit under the 100-Worker limit, but a busy other project can use up the requests our rooms need. If that becomes a problem, the answer is the $5/month Workers Paid plan, not extra accounts.
+
+**What the team can't do until P2-5:** nothing is deployed until then. If that wait becomes a problem, a throwaway deployment of the current Node backend elsewhere is possible but is explicitly *not* planned.
 
 ## Status
 
 | # | Task | Branch | Status | PR |
 |---|---|---|---|---|
 | P2-1 | Automated tests + CI | `phase2-1-tests-ci` | ✅ Done | [#8](https://github.com/brianchung611/scrum-poker/pull/8) |
-| P2-2 | Deployment prep (Render + Firebase Hosting) | `phase2-2-deployment` | ⬜ Next | — |
-| P2-3 | Persistent player identity | `phase2-3-player-identity` | ⬜ | — |
-| P2-4 | Abuse limits | `phase2-4-abuse-limits` | ⬜ | — |
-| P2-5 | Room persistence (**optional**) | `phase2-5-persistence` | ⬜ Decide after real use | — |
+| P2-2 | Extract a pure room engine (refactor, Node still serves) | `phase2-2-room-engine` | ⬜ Next | — |
+| P2-3 | Cloudflare Worker + Durable Object backend | `phase2-3-worker-backend` | ⬜ | — |
+| P2-4 | Cutover: frontend on WebSockets, delete the Node backend | `phase2-4-cutover` | ⬜ | — |
+| P2-5 | Deploy to Cloudflare | `phase2-5-deploy` | ⬜ | — |
+| P2-6 | Abuse limits and quota safety | `phase2-6-limits` | ⬜ | — |
 
-Why this order, and what depends on what:
+The old Render/Firebase tasks are gone: identity (old P2-3) is folded into P2-3, persistence (old P2-5) comes for free from Durable Objects, deployment (old P2-2) becomes P2-5, abuse limits (old P2-4) become P2-6.
 
-| Task | Depends on | Why it sits here |
-|---|---|---|
-| P2-2 | none | Mostly config + docs, and it gets the team using the app (and produces real evidence about Render's sleeping/restarts) as early as possible. The first deployed version still treats a refresh as a new player; tell the team not to refresh as facilitator until P2-3 lands. |
-| P2-3 | none | Reworks how players are identified everywhere, so it lands with P2-1's tests as a safety net. |
-| P2-4 | P2-3 (partly) | The per-room player cap must let a returning player (valid token) back in. |
-| P2-5 | **P2-3** | Persisting votes without a stable player identity would restore votes that belong to nobody. Optional: only do it if rooms vanishing actually hurts. |
+Why this order: P2-2 proves the room logic can be separated from Socket.io *while the 28 existing socket integration tests still pass*, which de-risks the port. P2-3 builds the new backend next to the old one without touching the frontend. P2-4 is the single risky switch-over. P2-5 needs the user's Cloudflare account. P2-6 is tuned against the final protocol and real quota numbers.
 
 When a task is done, update the table here (✅ + PR link) in that task's PR.
 
@@ -57,112 +68,97 @@ When a task is done, update the table here (✅ + PR link) in that task's PR.
 
 ---
 
-## P2-2: Deployment prep (Render + Firebase Hosting)
+## P2-2: Extract a pure room engine
 
-**Goal:** everything needed so the user can deploy for $0 in ~20 minutes with their own accounts, plus a frontend that behaves sensibly when the free backend is asleep. **Claude does not deploy**: it has no Render/Firebase/GitHub-secret credentials and must not ask for them in chat. Deliver config + a precise guide, and verify the production build locally.
-
-**Hosting decisions (made with the user; don't re-litigate)**
-- **Backend: Render free web service.** From Render's docs (re-check the page when writing `docs/deployment.md`; free tiers change):
-  - Spins down after **15 minutes without inbound traffic** (documented to include HTTP requests *and WebSocket messages from existing connections*; whether a silent open connection or keepalive pings count is **not documented**). Wakes on the next HTTP request or new WebSocket connection in about a minute (community reports up to 2).
-  - **750 free instance hours per workspace per calendar month**, consumed only while running (spun-down time is free; hours are shared by all free web services in the workspace; at 750 all free web services are suspended until next month, no rollover). A service kept awake 24/7 uses ~744 h, so don't rely on a pinger *and* other free services.
-  - "Might restart a Free web service at any time"; **ephemeral filesystem, no persistent disk**; single instance only; bandwidth/build-minute allowances (overage suspends free services if no payment method is on file).
-  - Card requirement at signup: not stated in the docs; the user checks at signup.
-- **Frontend: Firebase Hosting** (Spark/free plan): static files, CDN, free HTTPS, SPA rewrite.
-- **Considered and rejected for the backend:** Firebase/Cloud Functions or Cloud Run (WebSocket connections capped at 60 min, session affinity only best-effort, would need exactly one always-on instance and a billing account); rebuilding on Firestore/Realtime Database (throws away the tested server logic; secrecy/authority would become security rules + functions). **Alternatives kept as documented fallbacks:** Koyeb free (scales to zero after 1 h idle, 0.1 vCPU, signup terms unclear), Railway ($5/month, always on, no sleeping: the paid upgrade path), Fly.io (~$2/month, no free tier). Oracle Always Free was rejected (idle-instance reclamation, reduced free ARM allowance, self-managed VM/HTTPS).
-- **No database for now.** Rooms stay in memory (PRD). See the optional P2-5 if sleeping/restarts hurt.
-
-**Deliverables**
-1. **`render.yaml`** (Render Blueprint): one `web` service, Node runtime, free plan, build `npm ci && npm run build -w @scrum-poker/shared && npm run build -w @scrum-poker/backend`, start `npm run start -w @scrum-poker/backend`, `healthCheckPath: /health`, env vars (`NODE_ENV=production`, `TRUST_PROXY=1`, `ROOM_TTL_MINUTES`, `ROOM_CLEANUP_INTERVAL_SECONDS`, and `CORS_ORIGIN` as a secret the user fills in; `PORT` is injected by Render). Auto-deploy on pushes to `main`, ideally only after CI checks pass (verify the exact Blueprint key and behavior against Render's current spec before relying on it). Keep `railway.json` as the documented paid alternative.
-2. **`firebase.json`** (+ `.firebaserc` with a placeholder project id): `hosting.public` = `packages/frontend/dist`, SPA rewrite `** → /index.html` (deep links like `/room/ABC123` must work), long-lived cache headers for `/assets/**`, no-cache for `index.html` and `/locales/**`.
-3. **`.github/workflows/deploy-frontend.yml`**: on push to `main` (paths: frontend, shared, `firebase.json`, the workflow itself) and `workflow_dispatch`: `npm ci`, build with `VITE_SOCKET_URL` taken from a GitHub repository **variable**, deploy to Firebase Hosting using a service-account key from a GitHub **secret**. If the secret/variable isn't configured it must **skip with a clear message, not fail** (so merging this PR doesn't break `main`). No PR preview channels (Firebase preview URLs change per PR and would need wildcard CORS).
-4. **Backend config**: `CORS_ORIGIN` accepts a comma-separated list (Express `cors` and Socket.io; default stays `http://localhost:5173`); `TRUST_PROXY` env enables `app.set('trust proxy', …)` (needed for correct client IPs behind Render; used by P2-4). Add tests for both (the harness from P2-1 makes this cheap) and update `.env.example`.
-5. **Waking-up UX (frontend, translated en/zh-TW/zh-CN)**:
-   - Create/Join: if `POST /api/rooms` hasn't answered after ~3 s, show "Waking up the server, this can take up to a minute…"; allow a generous timeout (~2 min, via `AbortController`) and one automatic retry before the generic error.
-   - Room page: while the socket hasn't connected after ~3 s, show the same message instead of the plain "Joining room…" (Socket.io already retries failed connects with backoff).
-   - **Friendlier `room_not_found`**: explain that rooms live in memory and a restart or long idle period removes them ("Room not found. Check the code, or the room may have expired because the server restarted. Create a new room to continue."), keeping the "Back to home" link.
-6. **`docs/deployment.md`** (and a short README "Deployment" section linking to it, replacing the Railway blurb):
-   - architecture diagram: browser → Firebase Hosting (static) and → Render (REST + `wss` WebSocket); the deploy flow (PR → CI → merge to `main` → Render auto-deploys the backend; the deploy workflow builds and deploys the frontend);
-   - the free-tier facts above, and what they mean in practice: first visitor after an idle spell waits ~1 min; **create the room when the meeting starts, not hours before**; backend deploys restart the server and wipe live rooms, so **merge backend changes outside meeting hours**; a keep-awake pinger is possible but uses the shared 750 hours;
-   - env var tables for both sides (`NODE_ENV`, `PORT`, `CORS_ORIGIN`, `TRUST_PROXY`, `ROOM_TTL_MINUTES`, `ROOM_CLEANUP_INTERVAL_SECONDS`; `VITE_SOCKET_URL`, which is baked in at **build time**, so a new backend URL needs a frontend redeploy);
-   - click-by-click one-time setup (Render account + Blueprint from the GitHub repo; Firebase project + Hosting; creating the service-account key and adding the GitHub secret/variables);
-   - post-deploy **smoke test**: health URL, create a room, join from a phone via the link, language switch, vote and reveal, open a `/room/CODE` deep link directly;
-   - **idle test** (answers the open question): open a room, leave one tab idle ≥25 min, confirm the room is still there. If the service sleeps with an open idle tab, the follow-up is a tiny app-level `keepalive` event (client → server every ~5 min while in a room, handled as a no-op) in its own small PR;
-   - **cold-start test**: with nobody connected for 20+ min, load the site and confirm the waking-up message and eventual success;
-   - rollback (Render: redeploy a previous deploy; Firebase Hosting: roll back a release in the console), the paid upgrade path (Railway or a paid Render instance removes sleeping), and a short "Alternatives" appendix (Koyeb free, Fly.io).
-7. Optional only if trivial: a `Dockerfile`. Skip it if Render's native Node build works; don't maintain two build paths.
-
-**Verification (local, production-like):** `npm run build`; run the backend with `NODE_ENV=production`, a non-default `PORT`, a multi-origin `CORS_ORIGIN` and `TRUST_PROXY=1`; serve the built frontend (e.g. `vite preview`, or the Firebase Hosting emulator with a `demo-` project id if it runs without login) pointed at it via `VITE_SOCKET_URL`; walk through create → join → vote → reveal in the browser, including opening a `/room/CODE` deep link directly and a cross-origin request being rejected for a non-allowed origin. **Simulate a cold start:** load the app while the backend is stopped, confirm the waking-up message, start the backend, and confirm create/join then succeeds without a manual reload. Validate `render.yaml`, `firebase.json` and the workflow YAML (syntax at least); confirm the deploy workflow skips cleanly when secrets are missing. Screenshots for the new waking-up and room-not-found states.
-
-**Out of scope:** actually deploying, custom domains, PR preview deployments, monitoring/alerting, any database.
-
-**User actions after merge** (Claude can help interpret errors if the user pastes logs): create the Render service from the Blueprint and set `CORS_ORIGIN` to the Firebase URL; create the Firebase project and enable Hosting; add the service-account secret and the `VITE_SOCKET_URL` / project-id variables in GitHub; trigger the first frontend deploy; run the smoke, idle and cold-start tests and report the results.
-
----
-
-## P2-3: Persistent player identity
-
-**Problem today:** a player is identified by `socket.id`. Any reconnect (network blip, laptop sleep, phone switching networks, refresh) produces a new id, so the server treats them as a new person: the **facilitator loses the role** (promoted to someone else), their **vote is dropped** mid-round (or, after a reveal, their old vote lingers in the stats with no owner), and a **kicked player can simply rejoin**.
-
-**Note on hosting:** a Render restart or sleep still wipes in-memory rooms regardless of this task; identity fixes refreshes, network blips and (with P2-5) restores after restarts.
+**Goal:** move all room rules out of Socket.io-specific code into an I/O-free module that both today's Node server and the future Durable Object can call. **No behavior change**: the existing 135 tests (especially the 28 socket integration tests) must pass unchanged.
 
 **Design**
-- **Two ids per player.** `playerId` is public (what other clients see in `participantId`, vote keys, `facilitatorId`, `myId`); it is generated by the server on first join and **no longer equals `socket.id`**. A client-generated random **`playerToken`** (`crypto.randomUUID()`, kept in `sessionStorage` per tab next to the display name) is the secret used to reclaim that player. Never broadcast tokens. Store them server-side only (`Room.tokens: Map<token, playerId>`).
-- **Join/rejoin.** `join_room` payload gains `playerToken`. If the token maps to an existing player in the room, **rebind** that player to the new socket (restore role, vote, observer flag; reply with the normal full `room_state`; cancel any pending removal). Otherwise create a new player. If the previous socket is still connected, tell it (`error: replaced`) and disconnect it so one token = one live socket.
-- **Grace period.** On socket disconnect, don't remove the player: mark `connected: false` and start a timer (`PLAYER_GRACE_SECONDS`, default 60). If they don't rebind in time, run the existing removal path (`participant_left`, facilitator auto-promotion, mid-voting vote drop). Players still count in "(x/y)" during grace, and the facilitator role is **not** transferred during grace.
-- **Intentional leave.** New client→server `leave_room`, sent when the room page unmounts (Back to home, navigating away), removes the player immediately (no grace). Closing the tab can't send it, so grace covers that case.
-- **Kick sticks (softly).** Remember kicked tokens per room (`Room.kicked: Set<token>`); a rejoin with a kicked token gets `kicked`. Clearing site data or a new tab (new `sessionStorage`) bypasses it; that's accepted, there are no accounts. Say so in the docs.
-- **Protocol/type changes.** `Player` gains `connected: boolean`; new server→client `participant_status { participantId, connected }` (or fold into existing events, but keep clients from needing a full snapshot for each blip); `JoinRoomPayload.playerToken`; new `leave_room`; error codes `replaced`, and reuse `kicked`. `socket.data` holds `{ roomCode, playerId }`; targeted emits (`sendRoomState`, kick notice) must look up the player's **current socket id** instead of using the player id as a socket room name.
-- **Frontend.** Generate/persist the token (`session.ts`), send it in `join_room`, handle `participant_status`, render a clear "reconnecting…" state on a disconnected participant (dimmed row + small badge; keep rows the same height), and send `leave_room` in the `joinRoom` cleanup. The existing "reconnecting" banner and auto re-emit of `join_room` on `connect` already provide the client half of recovery.
-- **Edge cases to handle and test:** facilitator refresh keeps the role and its controls; a voter's vote and `hasVoted` survive a reconnect (`myVote` comes from the snapshot); reconnect after reveal keeps a single vote per person (no ghost vote); two tabs with the same token; token for a room that expired; grace expiry while the facilitator is disconnected promotes the next player; `kick` removes immediately (no grace); room TTL cleanup still removes rooms with disconnected players.
+- New package **`@scrum-poker/engine`** (depends only on `shared`; no Node, DOM or Cloudflare APIs). Move `rooms.ts` logic, `stats.ts` and `roomCode.ts` generation logic there (keep `nanoid` out if possible: code generation takes an injected random source so it also works in Workers).
+- **State must be plain JSON** (no `Map`/`Set`): players as an array, votes as a record. A Durable Object will persist it as-is.
+- **Pure transition API**, roughly `handle(room, actorPlayerId, event, payload, now) → { room, effects, error? }`, where an effect is `{ to: 'actor' | 'all' | 'others' | { player: id }, event, payload }`. The engine never sends anything; adapters do. Time is passed in (`now`) so tests and alarms are deterministic. Player ids are **opaque strings** supplied by the adapter (the Node adapter keeps using `socket.id`, so behavior is unchanged; the Durable Object will supply stable ids in P2-3).
+- Keep `toRoomState(room, myId)` (secrecy rule: votes/stats only after reveal) inside the engine with its tests.
+- The Node `socketHandlers.ts` becomes a thin adapter: validate envelope, call `handle`, deliver effects with `io.to(...)`. `cleanup.ts` keeps using `expireRooms`.
+- Move/split the existing unit tests (`rooms.test.ts`, `stats.test.ts`) into the engine package; add an engine-level test per event covering the permission and secrecy rules (these become the shared contract the Worker must also satisfy).
 
-**Verification:** extend the P2-1 integration tests (reconnect within and after grace, kicked token denied, `leave_room`, replaced socket, secrecy still holds, tokens never appear in any frame). Browser: refresh the facilitator tab mid-round and confirm role, vote and controls survive; stop/start the backend briefly and confirm clients show "reconnecting" then recover (note: a backend restart still wipes rooms, by design). Screenshots required (new disconnected-participant UI).
+**Verification:** `npm run build`, `typecheck`, `npm test` all green; the Socket.io integration tests unchanged and passing; browser smoke test of the full flow (create → join → vote → reveal → new round, kick, deck change, timer) because the server path changed.
 
-**Out of scope:** accounts/auth, persistence across server restarts, an in-room observer toggle.
-
-**Docs to update:** `implementation-plan.md` notes that currently describe the refresh limitations (M2, M3, M4 notes) should be marked resolved.
+**Out of scope:** identity/token changes, any protocol or frontend change, Cloudflare code.
 
 ---
 
-## P2-4: Abuse limits
+## P2-3: Cloudflare Worker + Durable Object backend
 
-**Problem today:** `POST /api/rooms` is open and rooms live in memory, so a script can create unlimited rooms/players and exhaust memory; sockets have no event rate limits; request bodies/payloads use library defaults. The deployed `*.onrender.com` URL is public and discoverable, and exceeding the free tier's bandwidth allowance can suspend the free services, so cheap limits also protect the free quota.
+**Goal:** a new package **`packages/worker`** that implements the same rules over plain WebSockets, running locally under `wrangler dev` (workerd) and covered by integration tests. The frontend is **not** switched yet.
 
-**Decisions** (all limits configurable by env with sane defaults; document them in `.env.example` and `docs/deployment.md`)
-- **Room creation rate limit** per client IP (e.g. 10/min) on `POST /api/rooms`, using `express-rate-limit`; return `429 { error: 'rate_limited' }`. Requires correct client IPs behind Render's proxy (`TRUST_PROXY` from P2-2).
-- **Global caps:** `MAX_ROOMS` (default 1000) → `POST /api/rooms` returns `503 { error: 'server_busy' }`; `MAX_PLAYERS_PER_ROOM` (default 50) → `join_room` gets `error: room_full` (observers count; rejoining with a valid token must still succeed, which depends on P2-3).
-- **Payload limits:** `express.json({ limit: '10kb' })`; Socket.io `maxHttpBufferSize` (e.g. 10 kB). Existing field limits (name 30, story 100, custom cards 20×5, timer 5–600 s) stay.
-- **Per-socket event rate limit** (simple token bucket, e.g. ~20 events/s burst, ~10/s sustained): exceeding it returns `error: rate_limited` and drops the event; persistent abuse (e.g. 100 violations) disconnects the socket. Must not trip on normal use (rapid card changes, the timer, many players voting at once).
-- **Frontend:** translate the new error codes (`rate_limited`, `server_busy`, `room_full`) in all three `common.json` files; `room_full` and `server_busy` are fatal-style messages on the join/create flow, `rate_limited` is a transient notice. Check that the create form shows a friendly message when the API returns 429/503 (today any non-OK shows the generic "couldn't create the room").
-- Keep it proportionate: this is a tool for teams, not a public API. No CAPTCHA, no IP blocklists, no external store (single instance, in-memory counters are fine).
-
-**Verification:** tests for each limit (burst over the rate limit → 429 then recovery after the window; room cap; room_full; oversized body rejected; socket flood gets rate-limited, normal usage doesn't); manual check of the frontend messages in one language plus zh-TW strings present.
-
-**Out of scope:** authentication, distributed rate limiting, monitoring/alerting.
-
----
-
-## P2-5: Room persistence (optional)
-
-**Do this only if** after ~2 weeks on Render, rooms vanishing (idle sleep, random restarts, deploys, rooms created hours before a meeting) hurts the team enough. Otherwise skip it and keep the "no database" simplicity the PRD chose. **Requires P2-3** (stable player identity); don't start it before.
-
-**Goal:** a room, its players' seats, the facilitator role, votes, story, deck and timer survive a restart or sleep; clients auto-reconnect and reclaim their seat by token.
+**Start with a walking skeleton (a spike inside this PR), then build on it:** a Worker with static assets and SPA fallback, a `RoomDO` using hibernatable WebSockets that echoes, `wrangler dev` working with the Vite dev server, and a test running inside workerd. Verify early, and write down in the PR what you found: (1) `assets.not_found_handling = "single-page-application"` and `run_worker_first` for `/api/*` and `/ws/*` work as expected; (2) `@cloudflare/vitest-pool-workers` works with our Vitest version (fallback: engine unit tests in Node + end-to-end tests against `wrangler dev` using a `ws` client); (3) hibernation + `serializeAttachment` + alarms behave as designed; (4) how WebSocket messages, auto-responses and alarms count against the daily request quota (this needs a real deployment, so record it as a task for P2-5 if it can't be measured locally).
 
 **Design**
-- **Memory stays the primary store** (fast, simple, current behavior). Add a `RoomStore` interface (`save(room)`, `load(code)`, `delete(code)`) with a `MemoryRoomStore` (default; today's behavior) and one external implementation.
-- **Write-behind snapshots:** persist the whole room (including votes and player tokens) debounced per room (≤1 write/s) after any mutation, flush immediately on reveal/reset and on `SIGTERM` (Render gives the process a shutdown window; flush all dirty rooms there). Store TTL = room TTL; delete on expiry.
-- **Lazy hydration:** when a join/lookup hits an unknown room code, load it from the store once (guard concurrent hydration with an in-flight promise per code). Restored players are `connected: false` until they rebind with their token (P2-3's grace logic).
-- **Failure isolation:** store errors are logged and never block gameplay (keep serving from memory; back off after repeated failures).
-- **Config:** `PERSISTENCE=memory|redis|firestore` (default `memory`); credentials only via env vars/secrets, never committed.
-- **Store choice (decide when planning, re-check free-tier limits then):** *Upstash Redis* (one JSON blob per room with an expiry equal to the room TTL: simplest model) or *Cloud Firestore* (Firebase's document database; fits the existing Firebase project; Admin SDK + a service-account key as a Render secret). Render's free Postgres is not considered unless its current free terms are verified (it has historically been time-limited). SQLite files don't work: no persistent disk on the free plan.
-- **Privacy:** vote values and player tokens sit in a third-party store; only the server reads it; data expires with the room.
+- **Routing (same origin):** `POST /api/rooms` creates a room (generate a code, `idFromName(code)`, call `init(deck)` on the object; retry on a code collision) and returns `{ roomCode }`; `GET /ws/:code` upgrades to a WebSocket handled by that room's Durable Object; everything else is served from static assets. `GET /health` stays.
+- **`RoomDO` (SQLite-backed class; migration `new_sqlite_classes`):** loads the engine's JSON state from storage, applies each message through `engine.handle` (the object is single-threaded, so there are no races), persists after every mutation (one small JSON value), then delivers effects to the right sockets. A join to an uninitialized object returns `room_not_found` and creates nothing.
+- **Protocol:** JSON text frames `{ "event": string, "payload": … }` using the existing `CLIENT_EVENTS` / `SERVER_EVENTS` names and payload types, plus a `ping`/`pong` heartbeat (use the WebSocket auto-response API so heartbeats don't wake the object). Define the envelope in `shared` (`protocol.ts`) and reject malformed or oversized frames.
+- **Persistent identity (replaces the old identity task):** `playerId` is public (what other clients see everywhere); a client-generated random `playerToken` (kept in `sessionStorage` per tab) is the secret that reclaims a seat. Never broadcast tokens. Join with a known token **rebinds** the player to the new socket (restoring role, vote, observer flag; reply with the full `room_state`) and closes any previous socket for that token. The per-socket player id is stored with `serializeAttachment` so it survives hibernation.
+- **Disconnects:** a closed socket marks the player `connected: false` (new `Player.connected`, broadcast so clients can show "reconnecting…") and starts a grace period (default 60 s). When it ends, run the normal removal path (`participant_left`, facilitator promotion, mid-voting vote drop). Players still count in "(x/y)" during grace and the facilitator role isn't transferred during it. New `leave_room` event removes the player immediately when the client leaves the room page. **Kicked tokens are remembered** per room and refused on rejoin (soft ban: clearing site data bypasses it; documented).
+- **Timers via one alarm:** a Durable Object has a single alarm, so store a small schedule (room expiry, per-player grace deadlines) and set the alarm to the earliest. The handler processes what's due and reschedules. **Room expiry:** at `lastActivity + TTL` (default 2 h) the object notifies sockets (`room_expired`), closes them and `deleteAll()`s its storage; don't reset the alarm on every message, check `lastActivity` when it fires and reschedule if the room was active.
+- **Basic caps now, rate limiting later:** `MAX_PLAYERS_PER_ROOM` (default 50; returning tokens must still be admitted) and a maximum frame size. Everything else is P2-6.
+- **Client-visible changes to record in `shared`:** `Player.connected`, `JoinRoomPayload.playerToken`, `leave_room`, error codes `replaced`, `room_full`, reuse `kicked` and `room_expired`.
 
-**Does not solve:** the ~1 minute wake-up latency, multi-instance concurrency (still a single instance), or the connections dropping during the restart itself (clients reconnect automatically).
+**Tests**
+- Port the 28 socket integration scenarios to the new protocol with a WebSocket-based `TestClient` (same `sync()` barrier idea, using `ping`/`pong`): join/leave/promotion, **vote secrecy including mid-round joiners and promotion snapshots**, every facilitator-only permission, reveal/reset, deck change, kick, story, transfer, timer, observers, expiry (tiny TTL or controlled alarm).
+- New identity/persistence tests: reconnect within the grace period restores role/vote/observer flag; reconnect after grace is a new player; facilitator reconnect keeps the role; kicked token is denied; `leave_room` removes immediately; a second socket with the same token replaces the first; **tokens never appear in any frame sent to other clients**; state survives the object being evicted and reloaded (simulate by restarting the object / storage round-trip).
+- The engine's own contract tests (P2-2) run against the object too wherever possible.
 
-**Tests:** a contract test suite run against `MemoryRoomStore` and a fake external store; integration tests for restart recovery (simulate by creating a second server instance on the same store: reconnect with tokens, facilitator role, votes, timer restored, no vote leaks before reveal) and for store-outage degradation.
+**Out of scope:** switching the frontend, deployment, rate limiting, deleting the Node backend.
 
-**Verification:** with the real store configured: vote, kill/restart the backend mid-round, confirm clients recover with their votes and roles; confirm an expired room disappears from the store.
+---
 
-**Out of scope:** vote history, multi-instance scaling (would also need the Socket.io Redis adapter), accounts.
+## P2-4: Cutover
+
+**Goal:** the app runs end to end on the new backend locally; the Node/Socket.io backend and its dependencies are deleted.
+
+- **Frontend transport:** replace `socket.io-client` with a small `RoomSocket` class (connect to `/ws/:code`, JSON envelope, **auto-reconnect with exponential backoff and jitter**, heartbeat, `connected` state, and an API close to what `useRoomStore` already uses so the store changes stay small). Send `playerToken` (create/persist it in `session.ts`) in `join_room`, send `leave_room` on cleanup, handle `participant_status`/`connected: false` with a clear "reconnecting…" look on a participant row (keep row heights consistent), and keep the existing "connection lost" banner. **Same origin**: remove `VITE_SOCKET_URL`/`SERVER_URL`; the REST calls use relative URLs.
+- **Dev setup:** `npm run dev` starts `wrangler dev` (Worker + Durable Objects, port 8787) and Vite with a proxy for `/api` and `/ws` (`ws: true`); update `.claude/launch.json`. Production serving is the Worker's static assets (Vite build output).
+- **Delete** `packages/backend`, the Socket.io dependencies, `railway.json`, the old Node integration tests and harness; keep the engine and the new Worker tests. Update the store tests for the new socket class; keep the "never leak votes" and permission tests as the regression net.
+- **CI:** build/typecheck/test cover `engine`, `worker`, `frontend`, `shared`; keep it under a few minutes.
+- **Docs:** README (structure, dev, testing), `implementation-plan.md` notes (mark the Socket.io/Node specifics as historical, record the new protocol), `.env.example` cleanup.
+
+**Verification:** full browser walk-through with 3 tabs as in earlier milestones (create, join by link, vote, reveal, new round, deck change, kick, observer, story, transfer, timer); **refresh the facilitator tab mid-round and confirm role, vote and controls survive**; kill and restart `wrangler dev` mid-round and confirm clients reconnect and the room (with votes) is restored from storage; throttle/offline the browser briefly and confirm "reconnecting" then recovery. Screenshots required (reconnecting state at least).
+
+**Out of scope:** deployment, new features.
+
+---
+
+## P2-5: Deploy to Cloudflare
+
+**Goal:** the team can use the app. **Claude does not deploy or hold Cloudflare credentials**; the user logs in or connects the repo. Claude prepares config and a precise guide and verifies the production build locally.
+
+- **`wrangler.jsonc`** (or `.toml`): Worker name, `main`, `compatibility_date`, `assets` (directory = frontend build output, SPA fallback, `run_worker_first` for `/api/*` and `/ws/*`), the Durable Object binding and the `new_sqlite_classes` migration, vars (`ROOM_TTL_MINUTES`, grace period, caps). **Use a distinct Worker name** (the account may host other projects).
+- **Deploy path:** preferred **Workers Builds** (connect the GitHub repo in the Cloudflare dashboard: build command builds `shared`, `engine`, `frontend`; deploy command `wrangler deploy`; no GitHub secrets, 3,000 free build minutes/month). Alternative: a GitHub Actions deploy job using `cloudflare/wrangler-action` with an API token secret. Document both; implement the one the user prefers (default: Workers Builds, nothing to add to GitHub).
+- **`docs/deployment.md`:** architecture diagram (browser → one Worker → static assets / REST / `RoomDO` over `wss`); free-plan limits and **quota math** (messages per vote, heartbeat cost, expected daily usage for 3 rooms; what happens at the limit: Error 1027 / failing Durable Object operations); the **shared-account warning** for the user's other Cloudflare project; click-by-click one-time setup (Cloudflare account, connect repo or `wrangler login`, first deploy, `workers.dev` URL); env/vars table; rollback (redeploy a previous version in the dashboard); how to read usage in the dashboard; upgrade path ($5/month Workers Paid); optional custom domain.
+- **Smoke test checklist:** health URL; create a room; join from a phone via the link; language switch; vote and reveal; open a `/room/CODE` deep link directly; refresh the facilitator mid-round; **idle test** (leave a tab open and idle ≥30 min, room and connection survive); **eviction test** (everyone leaves, return after 15+ min, room still there); **quota check** (note requests used after a real session, extrapolate).
+- Remove leftover Render/Firebase/Railway mentions from docs.
+
+**Verification (local, production-like):** `npm run build`; `wrangler dev` serving the built assets; deep link works; `wrangler deploy --dry-run` validates the config and bundle size; walk the flow in the browser.
+
+**User actions after merge:** create/choose the Cloudflare account (the same one as the other project is fine), connect the repository (or `wrangler login`), run the first deploy, run the smoke tests, send Claude the usage numbers.
+
+**Out of scope:** custom domains, monitoring/alerting, PR preview deployments.
+
+---
+
+## P2-6: Abuse limits and quota safety
+
+**Why it matters more here:** the Worker URL is public, and the free plan's **100,000 requests/day is shared with the user's other project**. Abuse or a chatty client could exhaust it for both (requests then fail until midnight UTC).
+
+- **Room-creation limit** per client IP (`CF-Connecting-IP`), e.g. 10/min, with `429 { error: 'rate_limited' }`; implement with a singleton limiter Durable Object (or the Workers rate-limiting binding if available on the free plan; verify). Optional global cap on live rooms (`MAX_ROOMS`) → `503 { error: 'server_busy' }`.
+- **Per-socket message rate limit** inside `RoomDO` (token bucket, e.g. ~20 msgs/s burst, ~10/s sustained; in-memory is fine, it resets on eviction): over the limit → `error: rate_limited` and drop; persistent abuse closes the socket. Must not trip on normal use (rapid card changes, many players voting at once).
+- **Payload limits:** maximum frame size (e.g. 4 KB), REST body limit, existing field limits stay (name 30, story 100, custom cards 20×5, timer 5–600 s).
+- **Quota safety:** tune heartbeat interval and reconnect backoff so a flapping client can't burn requests; make sure the client stops retrying on fatal errors (`room_not_found`, `kicked`, `room_expired`, `room_full`); log (without secrets) when limits trigger.
+- **Frontend:** translate `rate_limited`, `server_busy`, `room_full` in all three `common.json` files; the create form shows a friendly message for 429/503.
+- Keep it proportionate: team tool, no CAPTCHA, no IP blocklists.
+
+**Verification:** tests for each limit (burst then recovery, caps, oversize frames, flood vs normal use); manual check of the messages in one language plus zh-TW strings present.
+
+**Out of scope:** authentication, monitoring/alerting.
 
 ---
 
